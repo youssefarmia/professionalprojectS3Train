@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Student health risk estimator</title>
+<style>
+:root{--bg:#f2f5f4;--ink:#17262b;--mute:#5b6c71;--line:#d5dfdd;--brand:#0f5e63;--hi:#a8402c;--lo:#2f7a4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:32px 20px 48px;display:grid;grid-template-columns:minmax(280px,360px) 1fr;gap:16px 48px;align-items:start}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+h1{font-size:1.6rem;line-height:1.2;margin:0 0 8px}
+h2{font-size:1.05rem;line-height:1.3;margin:0 0 4px}
+p{margin:0 0 8px}
+.mute{color:var(--mute);font-size:.9rem}
+form{display:grid;gap:14px;margin-top:16px}
+label{display:grid;gap:4px;font-weight:600;font-size:.95rem}
+label span{font-weight:400;color:var(--mute)}
+input,select{font:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+button{font:inherit;font-weight:600;padding:12px;border:0;border-radius:6px;background:var(--brand);color:#fff;cursor:pointer}
+button:hover{background:#0a4a4e}
+:focus-visible{outline:3px solid #7ab8bc;outline-offset:2px}
+.row{display:grid;grid-template-columns:1fr auto;gap:8px 16px;padding:20px 0;border-top:1px solid var(--line)}
+.num{font-size:2rem;font-weight:700;line-height:1.1;text-align:right;font-variant-numeric:tabular-nums}
+.num small{display:block;font-size:.8rem;font-weight:600}
+.hi{color:var(--hi)}.lo{color:var(--lo)}
+.bar{grid-column:1/-1;position:relative;height:10px;background:#dfe8e6;border-radius:5px;margin-top:4px}
+.bar span{position:absolute;inset:0 auto 0 0;background:var(--brand);border-radius:5px}
+.bar i{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.err{color:var(--hi);font-weight:600}
+footer{grid-column:1/-1;border-top:1px solid var(--line);padding-top:16px;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>Student health risk estimator</h1>
+    <p class="mute">Age, sex, height and weight are required. Anything you leave blank is filled with a typical value, so the estimate is less personal. For blood pressure and heart rate, sit quietly for 5 minutes first and enter the average of two or three readings.</p>
+    <form id="f"></form>
+  </section>
+  <section id="out" aria-live="polite">
+    <p class="mute">Your estimates will appear here.</p>
+  </section>
+  <footer class="mute">
+    Trained on US NHANES survey data (2013 to 2018, ages 18 to 30). Each figure estimates how likely someone with your answers is to have the condition or marker today, not to develop it later. It is not a diagnosis. If something worries you, talk to a doctor.
+  </footer>
+</main>
+<script>
+const FIELDS = [
+  {id:"age", label:"Age", unit:"years", req:1, min:18, max:30},
+  {id:"sex", label:"Sex", req:1, opts:[[1,"Male"],[2,"Female"]]},
+  {id:"height_cm", label:"Height", unit:"cm", req:1},
+  {id:"weight_kg", label:"Weight", unit:"kg", req:1},
+  {id:"systolic", label:"Blood pressure, top number", unit:"mmHg"},
+  {id:"diastolic", label:"Blood pressure, bottom number", unit:"mmHg"},
+  {id:"heart_rate", label:"Resting heart rate", unit:"beats/min"},
+  {id:"cholesterol", label:"Total cholesterol", unit:"mg/dL"},
+  {id:"glucose", label:"Fasting blood sugar", unit:"mg/dL"},
+  {id:"sleep_hours", label:"Sleep on a usual night", unit:"hours"},
+  {id:"sedentary_min", label:"Sitting per day", unit:"minutes"},
+  {id:"moderate_min_week", label:"Moderate exercise per week", unit:"minutes"},
+  {id:"vigorous_min_week", label:"Vigorous exercise per week", unit:"minutes"},
+  {id:"diet_rating", label:"How healthy is your diet?", opts:[[1,"Excellent"],[2,"Very good"],[3,"Good"],[4,"Fair"],[5,"Poor"]]},
+  {id:"ever_smoked", label:"Smoked 100+ cigarettes in your life?", opts:[[1,"Yes"],[2,"No"]]}
+];
+
+const f = document.getElementById("f");
+f.innerHTML = FIELDS.map(x => `<label>${x.label}${x.unit ? ` <span>(${x.unit})</span>` : ""}
+  ${x.opts
+    ? `<select id="${x.id}" ${x.req ? "required" : ""}><option value="">${x.req ? "Choose" : "Not sure"}</option>${x.opts.map(o => `<option value="${o[0]}">${o[1]}</option>`).join("")}</select>`
+    : `<input id="${x.id}" type="number" step="any" ${x.req ? "required" : ""} ${x.min ? `min="${x.min}" max="${x.max}"` : ""}>`}
+  </label>`).join("") + `<button type="submit">Estimate my risk</button>`;
+
+const EXC = k => k === "BMXBMI" ? "BMI" : /^BPX(SY|DI)/.test(k) ? "blood pressure" : k === "LBXGLU" ? "fasting blood sugar" : k === "LBXTC" ? "total cholesterol" : k;
+const pct = v => (v * 100).toFixed(v < 0.1 ? 1 : 0) + "%";
+
+function render(d) {
+  const rows = d.results.map(r => {
+    const scale = Math.max(r.probability, r.typical) * 1.5;
+    const ratio = r.probability / r.typical;
+    const tag = ratio >= 1.5 ? ["Higher than typical", "hi"] : ratio <= 0.67 ? ["Lower than typical", "lo"] : ["About typical", ""];
+    const ex = [...new Set(r.excluded.map(EXC))];
+    return `<article class="row">
+      <div><h2>${r.label}</h2>
+        <p class="mute">Typical for ages 18 to 30: ${pct(r.typical)}. Model AUC ${r.auc.toFixed(2)}${ex.length ? `. Not used for this one: ${ex.join(", ")}` : ""}.</p></div>
+      <div class="num ${tag[1]}">${pct(r.probability)}<small>${tag[0]}</small></div>
+      <div class="bar"><span style="width:${r.probability / scale * 100}%"></span><i style="left:${r.typical / scale * 100}%"></i></div>
+    </article>`;
+  }).join("");
+  document.getElementById("out").innerHTML =
+    `<p class="mute">Your BMI works out to ${d.bmi}. The bar is your estimate and the dark line is the typical level.</p>` + rows;
+}
+
+f.onsubmit = async e => {
+  e.preventDefault();
+  const body = {};
+  FIELDS.forEach(x => { const v = document.getElementById(x.id).value; body[x.id] = v === "" ? null : Number(v); });
+  const out = document.getElementById("out");
+  out.innerHTML = '<p class="mute">Working...</p>';
+  try {
+    const r = await fetch("/predict", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error("Check your numbers. Age must be 18 to 30, and each value needs to be a realistic measurement.");
+    render(await r.json());
+  } catch (err) {
+    out.innerHTML = `<p class="err">${err.message}</p>`;
+  }
+};
+</script>
+</body>
+</html>
