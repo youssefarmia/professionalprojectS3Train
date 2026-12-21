@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HealthPulse</title>
+<meta name="claude:search" content="HealthPulse is a health risk dashboard demo for university students. Sign in, enter body, vitals and lifestyle details, and see estimated risk bars for each condition. Card layout with light and dark themes.">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fraunces:opsz,wght@9..144,600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--line:#dce3e9;--ink:#14202b;--mute:#5b6b7a;--track:#e8edf1;--acc:#1f7a50;--mid:#a86a00;--high:#c23b3b;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d141c;--card:#151f29;--line:#27333f;--ink:#eef2f6;--mute:#94a3b2;--track:#212c37;--acc:#45b97c;--mid:#e0a43a;--high:#ee6b6b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0d141c;--card:#151f29;--line:#27333f;--ink:#eef2f6;--mute:#94a3b2;--track:#212c37;--acc:#45b97c;--mid:#e0a43a;--high:#ee6b6b;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'DM Sans',system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:24px 16px}
+h1,h2{font-family:Fraunces,Georgia,serif;margin:0}
+h2{font-size:1.4rem;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px;margin-bottom:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+label{display:block;font-size:.85rem;color:var(--mute)}
+input,select,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:9px 12px}
+input,select{width:100%;margin-top:4px;background:var(--bg);color:var(--ink)}
+button{background:transparent;color:var(--ink);cursor:pointer}
+.primary{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:700;width:100%;margin-top:18px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:20px}
+.actions{display:flex;gap:8px}.actions select{width:auto;margin:0}
+.mute{color:var(--mute)}
+.row{margin-top:18px}.row div:first-child{display:flex;justify-content:space-between}
+.bar{height:10px;background:var(--track);border-radius:9px;overflow:hidden;margin:4px 0}
+.bar i{display:block;height:100%}
+#login{max-width:400px;margin:8vh auto}#login label{margin-top:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<section id="login" class="card">
+<h1>HealthPulse</h1>
+<p class="mute">Check your health risks between lectures.</p>
+<form id="lf">
+<label>University email<input type="email" id="email" required autocomplete="email"></label>
+<label>Password<input type="password" required minlength="6" autocomplete="current-password"></label>
+<button class="primary">Sign in</button>
+</form>
+<p class="mute">Demo sign-in: any email and a 6+ character password works. The password is not saved.</p>
+<button id="t1">Change theme</button>
+</section>
+
+<div id="app" hidden>
+<header>
+<div><h1>HealthPulse</h1><span class="mute" id="who"></span></div>
+<div class="actions">
+<select id="theme" aria-label="Theme"><option value="">System theme</option><option value="light">Light</option><option value="dark">Dark</option></select>
+<button id="out">Sign out</button>
+</div>
+</header>
+<form id="f" class="card"><h2>Your details</h2><div class="grid" id="fields"></div><button class="primary">Calculate risks</button></form>
+<div id="res" tabindex="-1">
+<div class="card"><h2>Potential risks</h2><div id="risks" class="mute">Enter your details and calculate to see your risks.</div></div>
+</div>
+<p class="mute">Probabilities come from the saved models and are estimates, not a diagnosis. See a doctor or campus clinic about health concerns.</p>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+
+// Fields accepted by the saved NHANES models. The training sample is ages 18–30.
+const F=[['age','Age (years)',20,18,30],['sex','Sex',[[1,'Male'],[2,'Female']]],['height','Height (cm)',175,100,250],['weight','Weight (kg)',70,30,300],['sys','Systolic BP (mmHg)',120,70,250],['dia','Diastolic BP (mmHg)',80,40,150],['pulse','Resting heart rate (beats/min)',75,30,220],['chol','Total cholesterol (mg/dL)',180,80,500],['glu','Fasting blood sugar (mg/dL)',90,40,500],['sleep','Sleep hours per night',7,0,24],['sed','Sitting minutes per day',300,0,1440],['diet','Diet quality (1 poor, 5 excellent)',3,1,5],['smoker','Smoked 100+ cigarettes?',[[2,'No'],[1,'Yes']]],['moderate','Moderate activity (minutes/week)',120,0,5000],['vigorous','Vigorous activity (minutes/week)',30,0,5000]];
+$('fields').innerHTML=F.map(([k,l,a,min,max])=>Array.isArray(a)
+?`<label>${l}<select name="${k}">${a.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select></label>`
+:`<label>${l}<input name="${k}" type="number" step="any" required min="${min}" max="${max}" placeholder="e.g. ${a}"></label>`).join('');
+
+const PLACEHOLDER='Enter your details and calculate to see your risks.';
+let user=load('hp_user','');
+
+function show(){
+ $('login').hidden=!!user; $('app').hidden=!user;
+ if(user)$('who').textContent=user;
+}
+function setTheme(t){
+ t?document.documentElement.dataset.theme=t:delete document.documentElement.dataset.theme;
+ $('theme').value=t; save('hp_theme',t);
+}
+$('lf').onsubmit=e=>{e.preventDefault();user=$('email').value.trim().toLowerCase();save('hp_user',user);e.target.reset();show()};
+$('out').onclick=()=>{user='';save('hp_user','');$('f').reset();$('risks').textContent=PLACEHOLDER;show()};
+$('theme').onchange=e=>setTheme(e.target.value);
+$('t1').onclick=()=>{const c=document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');setTheme(c==='dark'?'light':'dark')};
+$('f').onsubmit=e=>{
+ e.preventDefault();
+ const v=Object.fromEntries([...new FormData(e.target)].map(([k,x])=>[k,+x]));
+ const button=e.submitter; button.disabled=true; button.textContent='Calculating…';
+ $('risks').textContent='Requesting predictions from the saved models…';
+ fetch('/api/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)})
+  .then(async r=>{const data=await r.json();if(!r.ok)throw new Error([data.error,...(data.issues||[])].join(' '));return data})
+  .then(data=>{
+   $('risks').innerHTML=data.predictions.map(p=>`<div class="row"><div><b>${p.label}</b><span class="mute">${(p.probability*100).toFixed(1)}%</span></div><div class="bar"><i style="width:${Math.min(100,p.probability*100)}%;background:var(--acc)"></i></div><small class="mute">${p.prevalence===null?'':'Typical: '+(p.prevalence*100).toFixed(1)+'%'}${p.auc===null?'':' · Model AUC '+p.auc.toFixed(2)}</small></div>`).join('')
+    +`<p class="mute">BMI: ${data.bmi.toFixed(1)}. ${data.notices.join(' ')}</p>`;
+   $('res').scrollIntoView({behavior:'smooth'});
+  })
+  .catch(err=>{$('risks').textContent=`Prediction unavailable: ${err.message}`})
+  .finally(()=>{button.disabled=false;button.textContent='Calculate risks'});
+};
+setTheme(load('hp_theme',''));show();
+</script>
+</body>
+</html>
